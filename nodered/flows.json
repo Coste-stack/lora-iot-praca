@@ -1,0 +1,856 @@
+[
+  {
+    "id": "tab",
+    "type": "tab",
+    "label": "LoRa Lab",
+    "disabled": false,
+    "info": ""
+  },
+  {
+    "id": "broker_ttn",
+    "type": "mqtt-broker",
+    "name": "TTN",
+    "broker": "eu1.cloud.thethings.network",
+    "port": "8883",
+    "clientid": "",
+    "autoConnect": true,
+    "usetls": true,
+    "verifyservercert": true,
+    "protocolVersion": "4",
+    "keepalive": "60",
+    "cleansession": true,
+    "autoUnsubscribe": true,
+    "birthTopic": "",
+    "birthQos": "0",
+    "birthRetain": "false",
+    "birthPayload": "",
+    "birthMsg": {},
+    "closeTopic": "",
+    "closeQos": "0",
+    "closeRetain": "false",
+    "closePayload": "",
+    "closeMsg": {},
+    "willTopic": "",
+    "willQos": "0",
+    "willRetain": "false",
+    "willPayload": "",
+    "willMsg": {},
+    "userProps": "",
+    "sessionExpiry": ""
+  },
+  {
+    "id": "broker_cs",
+    "type": "mqtt-broker",
+    "name": "ChirpStack",
+    "broker": "${CS_HOST}",
+    "port": "1883",
+    "clientid": "",
+    "autoConnect": true,
+    "usetls": false,
+    "verifyservercert": false,
+    "protocolVersion": "4",
+    "keepalive": "60",
+    "cleansession": true,
+    "autoUnsubscribe": true,
+    "birthTopic": "",
+    "birthQos": "0",
+    "birthRetain": "false",
+    "birthPayload": "",
+    "birthMsg": {},
+    "closeTopic": "",
+    "closeQos": "0",
+    "closeRetain": "false",
+    "closePayload": "",
+    "closeMsg": {},
+    "willTopic": "",
+    "willQos": "0",
+    "willRetain": "false",
+    "willPayload": "",
+    "willMsg": {},
+    "userProps": "",
+    "sessionExpiry": ""
+  },
+  {
+    "id": "influx",
+    "type": "influxdb",
+    "hostname": "127.0.0.1",
+    "port": "8086",
+    "protocol": "http",
+    "database": "database",
+    "name": "InfluxDB",
+    "usetls": false,
+    "tls": "",
+    "influxdbVersion": "2.0",
+    "url": "http://influxdb:8086",
+    "timeout": "10",
+    "rejectUnauthorized": true
+  },
+  {
+    "id": "c_in",
+    "type": "comment",
+    "z": "tab",
+    "name": "Odbiór MQTT",
+    "info": "",
+    "x": 170,
+    "y": 40,
+    "wires": []
+  },
+  {
+    "id": "ttn_in",
+    "type": "mqtt in",
+    "z": "tab",
+    "name": "TTN: uplink",
+    "topic": "${TTN_UP_TOPIC}",
+    "qos": "0",
+    "datatype": "json",
+    "broker": "broker_ttn",
+    "nl": false,
+    "rap": true,
+    "rh": 0,
+    "inputs": 0,
+    "x": 120,
+    "y": 100,
+    "wires": [
+      [
+        "ttn_fields",
+        "raw_line",
+        "log_ttn"
+      ]
+    ]
+  },
+  {
+    "id": "ttn_fields",
+    "type": "function",
+    "z": "tab",
+    "name": "TTN: odbiór",
+    "func": "// TTN: z wiadomości uplink czyta RSSI i SNR bramki GW-A, SF, częstotliwość, temperaturę i czas przyjścia.\nconst up = msg.payload.uplink_message;\nif (!up) return null;\n\n// RSSI i SNR tylko z bramki GW-A\nconst gw = (up.rx_metadata || []).find(r => r.gateway_ids.gateway_id === env.get('GW_A_ID'));\nconst freq = up.settings?.frequency; // TTN podaje tekst, np. \"867300000\"\n\n// temperatura: FPort 2, dwa bajty liczby ze znakiem (big-endian), setne części °C\n// np. frm_payload \"CSw=\" to bajty 09 2C = 2348 = 23.48 °C\nconst bytes = Buffer.from(up.frm_payload || '', 'base64');\nconst temperature = up.f_port === 2 && bytes.length === 2 ? bytes.readInt16BE(0) / 100 : undefined;\nmsg.payload = {\n    time: Date.now(),\n    rssi_ttn: gw?.rssi, snr_ttn: gw?.snr,\n    sf: up.settings?.data_rate?.lora?.spreading_factor,\n    frequency_hz: freq ? Number(freq) : undefined,\n    temperature_c: temperature,\n};\nreturn msg;",
+    "outputs": 1,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "x": 360,
+    "y": 100,
+    "wires": [
+      [
+        "to_influx",
+        "to_table",
+        "ui_rssi",
+        "ui_snr"
+      ]
+    ]
+  },
+  {
+    "id": "cs_in",
+    "type": "mqtt in",
+    "z": "tab",
+    "name": "ChirpStack: uplink bramki",
+    "topic": "eu868/gateway/+/event/up",
+    "qos": "0",
+    "datatype": "json",
+    "broker": "broker_cs",
+    "nl": false,
+    "rap": true,
+    "rh": 0,
+    "inputs": 0,
+    "x": 150,
+    "y": 180,
+    "wires": [
+      [
+        "cs_fields",
+        "raw_line",
+        "log_cs"
+      ]
+    ]
+  },
+  {
+    "id": "cs_fields",
+    "type": "function",
+    "z": "tab",
+    "name": "ChirpStack: odbiór",
+    "func": "// ChirpStack: z wiadomości Gateway Bridge czyta RSSI, SNR, SF, częstotliwość i czas przyjścia.\n// Bramka słyszy wszystkie urządzenia w okolicy, więc są tu też obce ramki i join-requesty.\nconst up = msg.payload;\nmsg.payload = {\n    time: Date.now(),\n    rssi_cs: up.rxInfo?.rssi, snr_cs: up.rxInfo?.snr,\n    sf: up.txInfo?.modulation?.lora?.spreadingFactor,\n    frequency_hz: up.txInfo?.frequency,\n};\nreturn msg;",
+    "outputs": 1,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "x": 360,
+    "y": 180,
+    "wires": [
+      [
+        "to_influx",
+        "to_table_cs",
+        "ui_rssi",
+        "ui_snr"
+      ]
+    ]
+  },
+  {
+    "id": "log_ttn",
+    "type": "debug",
+    "z": "tab",
+    "name": "Log TTN",
+    "active": true,
+    "tosidebar": true,
+    "console": true,
+    "tostatus": false,
+    "complete": "true",
+    "targetType": "full",
+    "statusVal": "",
+    "statusType": "auto",
+    "x": 340,
+    "y": 60,
+    "wires": []
+  },
+  {
+    "id": "log_cs",
+    "type": "debug",
+    "z": "tab",
+    "name": "Log ChirpStack",
+    "active": true,
+    "tosidebar": true,
+    "console": true,
+    "tostatus": false,
+    "complete": "true",
+    "targetType": "full",
+    "statusVal": "",
+    "statusType": "auto",
+    "x": 340,
+    "y": 220,
+    "wires": []
+  },
+  {
+    "id": "c_raw",
+    "type": "comment",
+    "z": "tab",
+    "name": "Surowe wiadomości do pliku",
+    "info": "",
+    "x": 170,
+    "y": 260,
+    "wires": []
+  },
+  {
+    "id": "raw_line",
+    "type": "function",
+    "z": "tab",
+    "name": "Linia JSON",
+    "func": "// Surowa wiadomość MQTT zamieniona na jedną linię JSON (czas, temat, payload) do pliku jako dowód.\nmsg.payload = JSON.stringify({ time: new Date().toISOString(), topic: msg.topic, payload: msg.payload });\nreturn msg;",
+    "outputs": 1,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "x": 340,
+    "y": 300,
+    "wires": [
+      [
+        "raw_file"
+      ]
+    ]
+  },
+  {
+    "id": "raw_file",
+    "type": "file",
+    "z": "tab",
+    "name": "Dopisz do pliku",
+    "filename": "/data/raw/mqtt.jsonl",
+    "filenameType": "str",
+    "appendNewline": true,
+    "createDir": true,
+    "overwriteFile": "false",
+    "encoding": "none",
+    "x": 540,
+    "y": 300,
+    "wires": [
+      []
+    ]
+  },
+  {
+    "id": "c_merge",
+    "type": "comment",
+    "z": "tab",
+    "name": "Zapis do InfluxDB",
+    "info": "",
+    "x": 700,
+    "y": 40,
+    "wires": []
+  },
+  {
+    "id": "to_influx",
+    "type": "function",
+    "z": "tab",
+    "name": "Punkt InfluxDB",
+    "func": "// Odbiór -> punkt InfluxDB: pola bez wartości pomijamy.\nconst fields = { ...msg.payload };\nfor (const key in fields) if (fields[key] == null) delete fields[key];\n// sam czas bez pomiarów to nie punkt (InfluxDB odrzuca punkt bez pól)\nif (Object.keys(fields).length <= 1) return null;\nmsg.payload = fields;\nreturn msg;",
+    "outputs": 1,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "x": 640,
+    "y": 100,
+    "wires": [
+      [
+        "influx_out"
+      ]
+    ]
+  },
+  {
+    "id": "influx_out",
+    "type": "influxdb out",
+    "z": "tab",
+    "influxdb": "influx",
+    "name": "Zapisz odbiór",
+    "measurement": "reception",
+    "precision": "",
+    "retentionPolicy": "",
+    "database": "database",
+    "precisionV18FluxV20": "ms",
+    "retentionPolicyV18Flux": "",
+    "org": "lora",
+    "bucket": "lora",
+    "x": 860,
+    "y": 100,
+    "wires": []
+  },
+  {
+    "id": "c_dash",
+    "type": "comment",
+    "z": "tab",
+    "name": "Dashboard: tabele i wykresy",
+    "info": "",
+    "x": 700,
+    "y": 160,
+    "wires": []
+  },
+  {
+    "id": "to_table",
+    "type": "function",
+    "z": "tab",
+    "name": "Tabela TTN: ostatnie 50",
+    "func": "// Tabela TTN: ostatnie 50 odbiorów w pamięci przepływu, od najnowszego. Brak danych to \"—\", nigdy 0.\nconst f = msg.payload;\nconst dash = v => v ?? '—';\nconst rows = flow.get('rows_ttn') || [];\nrows.unshift({\n    time: new Date(f.time).toLocaleString('pl-PL'),\n    rssi: dash(f.rssi_ttn),\n    snr: dash(f.snr_ttn),\n    frequency_mhz: f.frequency_hz == null ? '—' : f.frequency_hz / 1e6,\n    sf: dash(f.sf),\n    temperature_c: dash(f.temperature_c),\n});\nif (rows.length > 50) rows.pop();\nflow.set('rows_ttn', rows);\nmsg.payload = rows;\nreturn msg;",
+    "outputs": 1,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "x": 640,
+    "y": 200,
+    "wires": [
+      [
+        "ui_table"
+      ]
+    ]
+  },
+  {
+    "z": "tab",
+    "className": "",
+    "id": "ui_table",
+    "type": "ui-table",
+    "group": "grp_frames",
+    "name": "Tabela TTN",
+    "label": "",
+    "order": 1,
+    "width": 12,
+    "height": 0,
+    "maxrows": 10,
+    "passthru": false,
+    "autocols": false,
+    "showSearch": false,
+    "deselect": true,
+    "selectionType": "none",
+    "columns": [
+      {
+        "title": "Czas",
+        "key": "time",
+        "keyType": "key",
+        "type": "text",
+        "width": "24%",
+        "align": "start"
+      },
+      {
+        "title": "RSSI [dBm]",
+        "key": "rssi",
+        "keyType": "key",
+        "type": "text",
+        "width": "14%",
+        "align": "start"
+      },
+      {
+        "title": "SNR [dB]",
+        "key": "snr",
+        "keyType": "key",
+        "type": "text",
+        "width": "14%",
+        "align": "start"
+      },
+      {
+        "title": "Częstotliwość [MHz]",
+        "key": "frequency_mhz",
+        "keyType": "key",
+        "type": "text",
+        "width": "20%",
+        "align": "start"
+      },
+      {
+        "title": "SF",
+        "key": "sf",
+        "keyType": "key",
+        "type": "text",
+        "width": "10%",
+        "align": "start"
+      },
+      {
+        "title": "Temperatura [°C]",
+        "key": "temperature_c",
+        "keyType": "key",
+        "type": "text",
+        "width": "18%",
+        "align": "start"
+      }
+    ],
+    "mobileBreakpoint": "sm",
+    "mobileBreakpointType": "defaults",
+    "action": "replace",
+    "x": 860,
+    "y": 200,
+    "wires": []
+  },
+  {
+    "id": "to_table_cs",
+    "type": "function",
+    "z": "tab",
+    "name": "Tabela ChirpStack: ostatnie 50",
+    "func": "// Tabela ChirpStack: ostatnie 50 odbiorów w pamięci przepływu, od najnowszego. Brak danych to \"—\", nigdy 0.\nconst f = msg.payload;\nconst dash = v => v ?? '—';\nconst rows = flow.get('rows_cs') || [];\nrows.unshift({\n    time: new Date(f.time).toLocaleString('pl-PL'),\n    rssi: dash(f.rssi_cs),\n    snr: dash(f.snr_cs),\n    frequency_mhz: f.frequency_hz == null ? '—' : f.frequency_hz / 1e6,\n    sf: dash(f.sf),\n    temperature_c: dash(f.temperature_c),\n});\nif (rows.length > 50) rows.pop();\nflow.set('rows_cs', rows);\nmsg.payload = rows;\nreturn msg;",
+    "outputs": 1,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "x": 640,
+    "y": 240,
+    "wires": [
+      [
+        "ui_table_cs"
+      ]
+    ]
+  },
+  {
+    "z": "tab",
+    "className": "",
+    "id": "ui_table_cs",
+    "type": "ui-table",
+    "group": "grp_cs",
+    "name": "Tabela ChirpStack",
+    "label": "",
+    "order": 1,
+    "width": 12,
+    "height": 0,
+    "maxrows": 10,
+    "passthru": false,
+    "autocols": false,
+    "showSearch": false,
+    "deselect": true,
+    "selectionType": "none",
+    "columns": [
+      {
+        "title": "Czas",
+        "key": "time",
+        "keyType": "key",
+        "type": "text",
+        "width": "24%",
+        "align": "start"
+      },
+      {
+        "title": "RSSI [dBm]",
+        "key": "rssi",
+        "keyType": "key",
+        "type": "text",
+        "width": "14%",
+        "align": "start"
+      },
+      {
+        "title": "SNR [dB]",
+        "key": "snr",
+        "keyType": "key",
+        "type": "text",
+        "width": "14%",
+        "align": "start"
+      },
+      {
+        "title": "Częstotliwość [MHz]",
+        "key": "frequency_mhz",
+        "keyType": "key",
+        "type": "text",
+        "width": "20%",
+        "align": "start"
+      },
+      {
+        "title": "SF",
+        "key": "sf",
+        "keyType": "key",
+        "type": "text",
+        "width": "10%",
+        "align": "start"
+      },
+      {
+        "title": "Temperatura [°C]",
+        "key": "temperature_c",
+        "keyType": "key",
+        "type": "text",
+        "width": "18%",
+        "align": "start"
+      }
+    ],
+    "mobileBreakpoint": "sm",
+    "mobileBreakpointType": "defaults",
+    "action": "replace",
+    "x": 860,
+    "y": 240,
+    "wires": []
+  },
+  {
+    "z": "tab",
+    "className": "",
+    "id": "ui_rssi",
+    "type": "ui-chart",
+    "group": "grp_charts",
+    "name": "RSSI [dBm]",
+    "label": "RSSI [dBm]",
+    "order": 2,
+    "chartType": "line",
+    "category": "[\"rssi_ttn\",\"rssi_cs\"]",
+    "categoryType": "json",
+    "xAxisLabel": "",
+    "xAxisProperty": "time",
+    "xAxisPropertyType": "property",
+    "xAxisType": "time",
+    "xAxisFormat": "",
+    "xAxisFormatType": "auto",
+    "xmin": "",
+    "xmax": "",
+    "yAxisLabel": "",
+    "yAxisProperty": "",
+    "yAxisPropertyType": "property",
+    "ymin": "",
+    "ymax": "",
+    "bins": 10,
+    "action": "append",
+    "stackSeries": false,
+    "pointShape": "circle",
+    "pointRadius": 4,
+    "showLegend": true,
+    "removeOlder": 6,
+    "removeOlderUnit": "3600",
+    "removeOlderPoints": "",
+    "colors": [
+      "#0095FF",
+      "#FF7F0E",
+      "#2CA02C",
+      "#A347E1",
+      "#D62728",
+      "#FF9896",
+      "#9467BD",
+      "#C5B0D5",
+      "#8C564B"
+    ],
+    "textColor": [
+      "#666666"
+    ],
+    "textColorDefault": true,
+    "gridColor": [
+      "#e5e5e5"
+    ],
+    "gridColorDefault": true,
+    "width": 6,
+    "height": 8,
+    "interpolation": "linear",
+    "x": 860,
+    "y": 260,
+    "wires": []
+  },
+  {
+    "z": "tab",
+    "className": "",
+    "id": "ui_snr",
+    "type": "ui-chart",
+    "group": "grp_charts",
+    "name": "SNR [dB]",
+    "label": "SNR [dB]",
+    "order": 3,
+    "chartType": "line",
+    "category": "[\"snr_ttn\",\"snr_cs\"]",
+    "categoryType": "json",
+    "xAxisLabel": "",
+    "xAxisProperty": "time",
+    "xAxisPropertyType": "property",
+    "xAxisType": "time",
+    "xAxisFormat": "",
+    "xAxisFormatType": "auto",
+    "xmin": "",
+    "xmax": "",
+    "yAxisLabel": "",
+    "yAxisProperty": "",
+    "yAxisPropertyType": "property",
+    "ymin": "",
+    "ymax": "",
+    "bins": 10,
+    "action": "append",
+    "stackSeries": false,
+    "pointShape": "circle",
+    "pointRadius": 4,
+    "showLegend": true,
+    "removeOlder": 6,
+    "removeOlderUnit": "3600",
+    "removeOlderPoints": "",
+    "colors": [
+      "#0095FF",
+      "#FF7F0E",
+      "#2CA02C",
+      "#A347E1",
+      "#D62728",
+      "#FF9896",
+      "#9467BD",
+      "#C5B0D5",
+      "#8C564B"
+    ],
+    "textColor": [
+      "#666666"
+    ],
+    "textColorDefault": true,
+    "gridColor": [
+      "#e5e5e5"
+    ],
+    "gridColorDefault": true,
+    "width": 6,
+    "height": 8,
+    "interpolation": "linear",
+    "x": 860,
+    "y": 320,
+    "wires": []
+  },
+  {
+    "id": "c_down",
+    "type": "comment",
+    "z": "tab",
+    "name": "Downlink do urządzenia (TTN)",
+    "info": "",
+    "x": 170,
+    "y": 420,
+    "wires": []
+  },
+  {
+    "z": "tab",
+    "className": "",
+    "id": "ui_down",
+    "type": "ui-form",
+    "group": "grp_down",
+    "name": "Formularz downlinku",
+    "label": "",
+    "order": 4,
+    "width": 6,
+    "height": 0,
+    "options": [
+      {
+        "label": "",
+        "key": "interval_s",
+        "type": "number",
+        "required": true,
+        "rows": null
+      }
+    ],
+    "formValue": {
+      "interval_s": ""
+    },
+    "payload": "",
+    "submit": "Wyślij",
+    "cancel": "",
+    "resetOnSubmit": true,
+    "topic": "topic",
+    "topicType": "msg",
+    "splitLayout": "",
+    "passthru": false,
+    "dropdownOptions": [],
+    "x": 150,
+    "y": 480,
+    "wires": [
+      [
+        "down_msg"
+      ]
+    ]
+  },
+  {
+    "id": "down_msg",
+    "type": "function",
+    "z": "tab",
+    "name": "Wiadomość down/push",
+    "func": "// Downlink: sprawdza interwał (liczba całkowita 10-255 s) i buduje wiadomość down/push dla TTN (FPort 2).\n// Firmware czyta jeden bajt z liczbą sekund.\nconst interval = Number(msg.payload.interval_s);\nif (!Number.isInteger(interval) || interval < 10 || interval > 255) {\n    node.warn('Niepoprawny interwał: ' + msg.payload.interval_s);\n    return null;\n}\nmsg.topic = `v3/${env.get('TTN_APP_ID')}@ttn/devices/${env.get('TTN_DEVICE_ID')}/down/push`;\n// TTN przyjmuje dane jako base64: jeden bajt, np. 60 -> 3C -> \"PA==\"\nmsg.payload = { downlinks: [{ f_port: 2, frm_payload: Buffer.from([interval]).toString('base64'), priority: 'NORMAL' }] };\nreturn msg;",
+    "outputs": 1,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "x": 380,
+    "y": 480,
+    "wires": [
+      [
+        "down_out"
+      ]
+    ]
+  },
+  {
+    "id": "down_out",
+    "type": "mqtt out",
+    "z": "tab",
+    "name": "TTN: down/push",
+    "topic": "",
+    "qos": "0",
+    "retain": "false",
+    "respTopic": "",
+    "contentType": "",
+    "userProps": "",
+    "correl": "",
+    "expiry": "",
+    "broker": "broker_ttn",
+    "x": 600,
+    "y": 480,
+    "wires": []
+  },
+  {
+    "id": "ui",
+    "type": "ui-base",
+    "name": "LoRa Lab",
+    "path": "/dashboard",
+    "appIcon": "",
+    "includeClientData": true,
+    "acceptsClientConfig": [
+      "ui-notification",
+      "ui-control"
+    ],
+    "showPathInSidebar": false,
+    "headerContent": "page",
+    "navigationStyle": "default",
+    "titleBarStyle": "default",
+    "showReconnectNotification": true,
+    "notificationDisplayTime": 1,
+    "showDisconnectNotification": true,
+    "allowInstall": false
+  },
+  {
+    "id": "ui_theme",
+    "type": "ui-theme",
+    "name": "Domyślny",
+    "colors": {
+      "surface": "#fcfcfd",
+      "primary": "#0d74ce",
+      "bgPage": "#f9f9fb",
+      "groupBg": "#ffffff",
+      "groupOutline": "#d9d9e0"
+    },
+    "sizes": {
+      "density": "default",
+      "pagePadding": "12px",
+      "groupGap": "12px",
+      "groupBorderRadius": "4px",
+      "widgetGap": "12px"
+    }
+  },
+  {
+    "id": "ui_page",
+    "type": "ui-page",
+    "name": "LoRa Lab",
+    "ui": "ui",
+    "path": "/",
+    "icon": "home",
+    "layout": "grid",
+    "theme": "ui_theme",
+    "breakpoints": [
+      {
+        "name": "Default",
+        "px": 0,
+        "cols": 3
+      },
+      {
+        "name": "Tablet",
+        "px": 576,
+        "cols": 6
+      },
+      {
+        "name": "Small Desktop",
+        "px": 768,
+        "cols": 9
+      },
+      {
+        "name": "Desktop",
+        "px": 1024,
+        "cols": 12
+      }
+    ],
+    "order": 1,
+    "className": "",
+    "visible": "true",
+    "disabled": "false"
+  },
+  {
+    "id": "grp_frames",
+    "type": "ui-group",
+    "name": "Ramki TTN (bramka GW-A)",
+    "page": "ui_page",
+    "width": 12,
+    "height": 1,
+    "order": 1,
+    "showTitle": true,
+    "className": "",
+    "visible": "true",
+    "disabled": "false",
+    "groupType": "default"
+  },
+  {
+    "id": "grp_cs",
+    "type": "ui-group",
+    "name": "Ramki ChirpStack (bramka GW-B)",
+    "page": "ui_page",
+    "width": 12,
+    "height": 1,
+    "order": 2,
+    "showTitle": true,
+    "className": "",
+    "visible": "true",
+    "disabled": "false",
+    "groupType": "default"
+  },
+  {
+    "id": "grp_charts",
+    "type": "ui-group",
+    "name": "Dane",
+    "page": "ui_page",
+    "width": 12,
+    "height": 1,
+    "order": 3,
+    "showTitle": true,
+    "className": "",
+    "visible": "true",
+    "disabled": "false",
+    "groupType": "default"
+  },
+  {
+    "id": "grp_down",
+    "type": "ui-group",
+    "name": "Downlink",
+    "page": "ui_page",
+    "width": 12,
+    "height": 1,
+    "order": 4,
+    "showTitle": true,
+    "className": "",
+    "visible": "true",
+    "disabled": "false",
+    "groupType": "default"
+  }
+]

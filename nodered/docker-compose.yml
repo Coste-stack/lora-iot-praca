@@ -1,0 +1,41 @@
+# Node-RED + InfluxDB 2.x. Uruchomienie z katalogu głównego repozytorium:
+#   docker compose -f nodered/docker-compose.yml up -d --build
+# Wartości zmiennych (hasła, klucze) czytane z pliku .env w katalogu głównym.
+services:
+  influxdb:
+    image: influxdb:2
+    ports:
+      - "127.0.0.1:8086:8086"
+    env_file: ../.env              # DOCKER_INFLUXDB_INIT_USERNAME, _PASSWORD, _ADMIN_TOKEN
+    environment:
+      DOCKER_INFLUXDB_INIT_MODE: setup       # pierwsze uruchomienie: tworzy konto, organizację i bucket
+      DOCKER_INFLUXDB_INIT_ORG: lora
+      DOCKER_INFLUXDB_INIT_BUCKET: lora
+    volumes:
+      - influx_data:/var/lib/influxdb2
+    healthcheck:
+      test: ["CMD", "influx", "ping"]
+      interval: 5s
+      retries: 20
+
+  nodered:
+    build: .
+    ports:
+      - "127.0.0.1:1880:1880"      # edytor: http://localhost:1880, dashboard: http://localhost:1880/dashboard
+    env_file: ../.env              # TTN_*, GW_A_ID, token InfluxDB itd.
+    environment:
+      TZ: Europe/Warsaw
+      # ChirpStack i jego broker Mosquitto działają w WSL (Ubuntu), widzimy je przez hosta
+      CS_HOST: host.docker.internal
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    depends_on:
+      influxdb:
+        condition: service_healthy
+    volumes:
+      # cały katalog nodered/ jest katalogiem roboczym Node-RED (/data): flows.json, flows_cred.json,
+      # settings.js oraz pliki tworzone w czasie pracy (kontekst, raw/mqtt.jsonl). Zapis z edytora trafia do repozytorium.
+      - .:/data
+
+volumes:
+  influx_data:

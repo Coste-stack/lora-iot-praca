@@ -1,0 +1,9 @@
+# Pliki tworzone przez Node-RED w czasie pracy (katalog jest zamontowany jako /data)
+.config*.json
+.*.backup
+context/
+raw/
+lib/
+node_modules/
+package.json
+package-lock.json
