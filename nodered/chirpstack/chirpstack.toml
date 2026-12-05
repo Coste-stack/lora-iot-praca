@@ -1,0 +1,22 @@
+# https://github.com/chirpstack/chirpstack/blob/v4.20.2/chirpstack/configuration/chirpstack.toml
+[logging]
+  level = "info"
+[postgresql]
+  dsn = "postgres://chirpstack:chirpstack@postgres/chirpstack?sslmode=disable"
+  max_open_connections = 10
+  min_idle_connections = 0
+  connection_recycling_method = "verified"
+[redis]
+  servers = ["redis://redis/"]
+  cluster = false
+[network]
+  net_id = "000000"
+  enabled_regions = ["eu868"]
+[api]
+  bind = "0.0.0.0:8080"
+  secret = "you-must-replace-this"
+[integration]
+  enabled = ["mqtt"]
+  [integration.mqtt]
+    server = "tcp://mosquitto:1883/"
+    json = true

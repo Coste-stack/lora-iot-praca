@@ -1,14 +1,19 @@
-# Node-RED + InfluxDB 2.x. Uruchomienie z katalogu głównego repozytorium:
+# Cały stos aplikacji w Dockerze: Node-RED, InfluxDB 2.x oraz ChirpStack v4 z Gateway Bridge i brokerem Mosquitto.
+# Uruchomienie z katalogu głównego repozytorium:
 #   docker compose -f nodered/docker-compose.yml up -d --build
-# Wartości zmiennych (hasła, klucze) czytane z pliku .env w katalogu głównym.
+# Klucze TTN i token InfluxDB są w pliku .env w katalogu głównym (env_file). ChirpStack działa tylko lokalnie,
+# więc jego hasło bazy i sekret API są wpisane wprost w nodered/chirpstack/ (jak w domyślnej instalacji).
 services:
   influxdb:
     image: influxdb:2
+    restart: unless-stopped
     ports:
       - "127.0.0.1:8086:8086"
-    env_file: ../.env              # DOCKER_INFLUXDB_INIT_USERNAME, _PASSWORD, _ADMIN_TOKEN
+    env_file: ../.env              # DOCKER_INFLUXDB_INIT_ADMIN_TOKEN
     environment:
       DOCKER_INFLUXDB_INIT_MODE: setup       # pierwsze uruchomienie: tworzy konto, organizację i bucket
+      DOCKER_INFLUXDB_INIT_USERNAME: admin
+      DOCKER_INFLUXDB_INIT_PASSWORD: adminadmin   # InfluxDB wymaga co najmniej 8 znaków
       DOCKER_INFLUXDB_INIT_ORG: lora
       DOCKER_INFLUXDB_INIT_BUCKET: lora
     volumes:
@@ -20,22 +25,95 @@ services:
 
   nodered:
     build: .
+    restart: unless-stopped
     ports:
       - "127.0.0.1:1880:1880"      # edytor: http://localhost:1880, dashboard: http://localhost:1880/dashboard
     env_file: ../.env              # TTN_*, GW_A_ID, token InfluxDB itd.
     environment:
       TZ: Europe/Warsaw
-      # ChirpStack i jego broker Mosquitto działają w WSL (Ubuntu), widzimy je przez hosta
-      CS_HOST: host.docker.internal
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
+      CS_HOST: mosquitto           # broker z uplinkami bramki GW-B (usługa mosquitto niżej)
     depends_on:
       influxdb:
         condition: service_healthy
+      mosquitto:
+        condition: service_started
     volumes:
       # cały katalog nodered/ jest katalogiem roboczym Node-RED (/data): flows.json, flows_cred.json,
       # settings.js oraz pliki tworzone w czasie pracy (kontekst, raw/mqtt.jsonl). Zapis z edytora trafia do repozytorium.
       - .:/data
 
+  # --- ChirpStack v4, wzór: oficjalne chirpstack-docker, tylko region eu868 ---
+
+  mosquitto:
+    image: eclipse-mosquitto:2.0.23
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:1883:1883"      # podgląd z komputera, np. mosquitto_sub
+    volumes:
+      - ./chirpstack/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
+
+  chirpstack-gateway-bridge:
+    image: chirpstack/chirpstack-gateway-bridge:4.1.2
+    restart: unless-stopped
+    ports:
+      - "1700:1700/udp"            # wszystkie interfejsy: brama GW-B w sieci LAN wysyła na adres komputera
+    volumes:
+      - ./chirpstack/chirpstack-gateway-bridge.toml:/etc/chirpstack-gateway-bridge/chirpstack-gateway-bridge.toml:ro
+    depends_on:
+      - mosquitto
+
+  chirpstack:
+    image: chirpstack/chirpstack:4.20.2
+    restart: unless-stopped
+    command: -c /etc/chirpstack
+    ports:
+      - "127.0.0.1:8080:8080"      # interfejs: http://localhost:8080
+    volumes:
+      - ./chirpstack/chirpstack.toml:/etc/chirpstack/chirpstack.toml:ro
+      - ./chirpstack/region_eu868.toml:/etc/chirpstack/region_eu868.toml:ro
+    depends_on:
+      postgres:
+        condition: service_healthy   # bez tego ChirpStack startuje przed bazą i kończy się błędem
+      redis:
+        condition: service_started
+      mosquitto:
+        condition: service_started
+
+  # jednorazowo po starcie ChirpStack wpisuje bramę, aplikację, profil i urządzenie z chirpstack/data.sql
+  chirpstack-data:
+    image: postgres:16.16-alpine
+    command: psql -v ON_ERROR_STOP=1 -f /data.sql postgres://chirpstack:chirpstack@postgres/chirpstack
+    restart: on-failure            # tabele zakłada ChirpStack przy starcie; jeśli jeszcze ich nie ma, próbuje ponownie
+    volumes:
+      - ./chirpstack/data.sql:/data.sql:ro
+    depends_on:
+      - chirpstack
+
+  # baza ChirpStack: bramy, urządzenia, aplikacje (wymagana przez serwer ChirpStack)
+  postgres:
+    image: postgres:16.16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: chirpstack
+      POSTGRES_PASSWORD: chirpstack
+      POSTGRES_DB: chirpstack
+    volumes:
+      - ./chirpstack/initdb.sql:/docker-entrypoint-initdb.d/001-initdb.sql:ro
+      - chirpstack_pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U chirpstack -d chirpstack"]
+      interval: 5s
+      retries: 20
+
+  # pamięć podręczna ChirpStack: sesje urządzeń i stan bram (wymagana przez serwer ChirpStack)
+  redis:
+    image: redis:7.4.12-alpine
+    restart: unless-stopped
+    command: redis-server --save 300 1 --save 60 100 --appendonly no
+    volumes:
+      - chirpstack_redis_data:/data
+
 volumes:
   influx_data:
+  chirpstack_pg_data:
+  chirpstack_redis_data:

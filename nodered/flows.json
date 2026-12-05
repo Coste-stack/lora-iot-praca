@@ -86,16 +86,6 @@
     "rejectUnauthorized": true
   },
   {
-    "id": "c_in",
-    "type": "comment",
-    "z": "tab",
-    "name": "Odbiór MQTT",
-    "info": "",
-    "x": 170,
-    "y": 40,
-    "wires": []
-  },
-  {
     "id": "ttn_in",
     "type": "mqtt in",
     "z": "tab",
@@ -108,7 +98,7 @@
     "rap": true,
     "rh": 0,
     "inputs": 0,
-    "x": 120,
+    "x": 140,
     "y": 100,
     "wires": [
       [
@@ -123,21 +113,22 @@
     "type": "function",
     "z": "tab",
     "name": "TTN: odbiór",
-    "func": "// TTN: z wiadomości uplink czyta RSSI i SNR bramki GW-A, SF, częstotliwość, temperaturę i czas przyjścia.\nconst up = msg.payload.uplink_message;\nif (!up) return null;\n\n// RSSI i SNR tylko z bramki GW-A\nconst gw = (up.rx_metadata || []).find(r => r.gateway_ids.gateway_id === env.get('GW_A_ID'));\nconst freq = up.settings?.frequency; // TTN podaje tekst, np. \"867300000\"\n\n// temperatura: FPort 2, dwa bajty liczby ze znakiem (big-endian), setne części °C\n// np. frm_payload \"CSw=\" to bajty 09 2C = 2348 = 23.48 °C\nconst bytes = Buffer.from(up.frm_payload || '', 'base64');\nconst temperature = up.f_port === 2 && bytes.length === 2 ? bytes.readInt16BE(0) / 100 : undefined;\nmsg.payload = {\n    time: Date.now(),\n    rssi_ttn: gw?.rssi, snr_ttn: gw?.snr,\n    sf: up.settings?.data_rate?.lora?.spreading_factor,\n    frequency_hz: freq ? Number(freq) : undefined,\n    temperature_c: temperature,\n};\nreturn msg;",
+    "func": "// TTN: z wiadomości uplink bierze RSSI i SNR bramki GW-A, SF, częstotliwość i temperaturę.\nconst up = msg.payload.uplink_message;\nconst gw = up.rx_metadata.find(r => r.gateway_ids.gateway_id === env.get('GW_A_ID'));\n// temperatura (FPort 2): dwa bajty ze znakiem, setne części °C, np. 09 2C = 2348 = 23.48 °C\nconst temperature = up.f_port === 2 ? Buffer.from(up.frm_payload, 'base64').readInt16BE(0) / 100 : undefined;\nmsg.payload = {\n    time: Date.now(),\n    rssi_ttn: gw.rssi,\n    snr_ttn: gw.snr,\n    sf: up.settings.data_rate.lora.spreading_factor,\n    frequency_hz: Number(up.settings.frequency),\n    temperature_c: temperature,\n};\nreturn msg;",
     "outputs": 1,
     "timeout": 0,
     "noerr": 0,
     "initialize": "",
     "finalize": "",
     "libs": [],
-    "x": 360,
+    "x": 400,
     "y": 100,
     "wires": [
       [
-        "to_influx",
+        "influx_out",
         "to_table",
         "ui_rssi",
-        "ui_snr"
+        "ui_snr",
+        "ui_temp"
       ]
     ]
   },
@@ -154,8 +145,8 @@
     "rap": true,
     "rh": 0,
     "inputs": 0,
-    "x": 150,
-    "y": 180,
+    "x": 140,
+    "y": 340,
     "wires": [
       [
         "cs_fields",
@@ -169,18 +160,18 @@
     "type": "function",
     "z": "tab",
     "name": "ChirpStack: odbiór",
-    "func": "// ChirpStack: z wiadomości Gateway Bridge czyta RSSI, SNR, SF, częstotliwość i czas przyjścia.\n// Bramka słyszy wszystkie urządzenia w okolicy, więc są tu też obce ramki i join-requesty.\nconst up = msg.payload;\nmsg.payload = {\n    time: Date.now(),\n    rssi_cs: up.rxInfo?.rssi, snr_cs: up.rxInfo?.snr,\n    sf: up.txInfo?.modulation?.lora?.spreadingFactor,\n    frequency_hz: up.txInfo?.frequency,\n};\nreturn msg;",
+    "func": "// ChirpStack: z wiadomości Gateway Bridge bierze RSSI, SNR, SF i częstotliwość.\nconst up = msg.payload;\nmsg.payload = {\n    time: Date.now(),\n    rssi_cs: up.rxInfo.rssi,\n    snr_cs: up.rxInfo.snr,\n    sf: up.txInfo.modulation.lora.spreadingFactor,\n    frequency_hz: up.txInfo.frequency,\n};\nreturn msg;",
     "outputs": 1,
     "timeout": 0,
     "noerr": 0,
     "initialize": "",
     "finalize": "",
     "libs": [],
-    "x": 360,
-    "y": 180,
+    "x": 400,
+    "y": 340,
     "wires": [
       [
-        "to_influx",
+        "influx_out",
         "to_table_cs",
         "ui_rssi",
         "ui_snr"
@@ -200,8 +191,8 @@
     "targetType": "full",
     "statusVal": "",
     "statusType": "auto",
-    "x": 340,
-    "y": 60,
+    "x": 400,
+    "y": 40,
     "wires": []
   },
   {
@@ -217,18 +208,8 @@
     "targetType": "full",
     "statusVal": "",
     "statusType": "auto",
-    "x": 340,
-    "y": 220,
-    "wires": []
-  },
-  {
-    "id": "c_raw",
-    "type": "comment",
-    "z": "tab",
-    "name": "Surowe wiadomości do pliku",
-    "info": "",
-    "x": 170,
-    "y": 260,
+    "x": 400,
+    "y": 400,
     "wires": []
   },
   {
@@ -243,8 +224,8 @@
     "initialize": "",
     "finalize": "",
     "libs": [],
-    "x": 340,
-    "y": 300,
+    "x": 400,
+    "y": 220,
     "wires": [
       [
         "raw_file"
@@ -262,40 +243,10 @@
     "createDir": true,
     "overwriteFile": "false",
     "encoding": "none",
-    "x": 540,
-    "y": 300,
+    "x": 640,
+    "y": 220,
     "wires": [
       []
-    ]
-  },
-  {
-    "id": "c_merge",
-    "type": "comment",
-    "z": "tab",
-    "name": "Zapis do InfluxDB",
-    "info": "",
-    "x": 700,
-    "y": 40,
-    "wires": []
-  },
-  {
-    "id": "to_influx",
-    "type": "function",
-    "z": "tab",
-    "name": "Punkt InfluxDB",
-    "func": "// Odbiór -> punkt InfluxDB: pola bez wartości pomijamy.\nconst fields = { ...msg.payload };\nfor (const key in fields) if (fields[key] == null) delete fields[key];\n// sam czas bez pomiarów to nie punkt (InfluxDB odrzuca punkt bez pól)\nif (Object.keys(fields).length <= 1) return null;\nmsg.payload = fields;\nreturn msg;",
-    "outputs": 1,
-    "timeout": 0,
-    "noerr": 0,
-    "initialize": "",
-    "finalize": "",
-    "libs": [],
-    "x": 640,
-    "y": 100,
-    "wires": [
-      [
-        "influx_out"
-      ]
     ]
   },
   {
@@ -312,18 +263,8 @@
     "retentionPolicyV18Flux": "",
     "org": "lora",
     "bucket": "lora",
-    "x": 860,
-    "y": 100,
-    "wires": []
-  },
-  {
-    "id": "c_dash",
-    "type": "comment",
-    "z": "tab",
-    "name": "Dashboard: tabele i wykresy",
-    "info": "",
-    "x": 700,
-    "y": 160,
+    "x": 1120,
+    "y": 200,
     "wires": []
   },
   {
@@ -331,15 +272,15 @@
     "type": "function",
     "z": "tab",
     "name": "Tabela TTN: ostatnie 50",
-    "func": "// Tabela TTN: ostatnie 50 odbiorów w pamięci przepływu, od najnowszego. Brak danych to \"—\", nigdy 0.\nconst f = msg.payload;\nconst dash = v => v ?? '—';\nconst rows = flow.get('rows_ttn') || [];\nrows.unshift({\n    time: new Date(f.time).toLocaleString('pl-PL'),\n    rssi: dash(f.rssi_ttn),\n    snr: dash(f.snr_ttn),\n    frequency_mhz: f.frequency_hz == null ? '—' : f.frequency_hz / 1e6,\n    sf: dash(f.sf),\n    temperature_c: dash(f.temperature_c),\n});\nif (rows.length > 50) rows.pop();\nflow.set('rows_ttn', rows);\nmsg.payload = rows;\nreturn msg;",
+    "func": "// Tabela TTN: trzyma 50 ostatnich odbiorów (najnowszy pierwszy) i wysyła je jako wiersze.\nconst f = msg.payload;\nconst rows = flow.get('rows_ttn') || [];\nrows.unshift({\n    time: new Date(f.time).toLocaleString('pl-PL'),\n    rssi: f.rssi_ttn,\n    snr: f.snr_ttn,\n    frequency_mhz: f.frequency_hz / 1e6,\n    sf: f.sf,\n    temperature_c: f.temperature_c,\n});\nmsg.payload = rows.slice(0, 50);\nflow.set('rows_ttn', msg.payload);\nreturn msg;",
     "outputs": 1,
     "timeout": 0,
     "noerr": 0,
     "initialize": "",
     "finalize": "",
     "libs": [],
-    "x": 640,
-    "y": 200,
+    "x": 880,
+    "y": 100,
     "wires": [
       [
         "ui_table"
@@ -416,8 +357,8 @@
     "mobileBreakpoint": "sm",
     "mobileBreakpointType": "defaults",
     "action": "replace",
-    "x": 860,
-    "y": 200,
+    "x": 1120,
+    "y": 100,
     "wires": []
   },
   {
@@ -425,15 +366,15 @@
     "type": "function",
     "z": "tab",
     "name": "Tabela ChirpStack: ostatnie 50",
-    "func": "// Tabela ChirpStack: ostatnie 50 odbiorów w pamięci przepływu, od najnowszego. Brak danych to \"—\", nigdy 0.\nconst f = msg.payload;\nconst dash = v => v ?? '—';\nconst rows = flow.get('rows_cs') || [];\nrows.unshift({\n    time: new Date(f.time).toLocaleString('pl-PL'),\n    rssi: dash(f.rssi_cs),\n    snr: dash(f.snr_cs),\n    frequency_mhz: f.frequency_hz == null ? '—' : f.frequency_hz / 1e6,\n    sf: dash(f.sf),\n    temperature_c: dash(f.temperature_c),\n});\nif (rows.length > 50) rows.pop();\nflow.set('rows_cs', rows);\nmsg.payload = rows;\nreturn msg;",
+    "func": "// Tabela ChirpStack: trzyma 50 ostatnich odbiorów (najnowszy pierwszy) i wysyła je jako wiersze.\nconst f = msg.payload;\nconst rows = flow.get('rows_cs') || [];\nrows.unshift({\n    time: new Date(f.time).toLocaleString('pl-PL'),\n    rssi: f.rssi_cs,\n    snr: f.snr_cs,\n    frequency_mhz: f.frequency_hz / 1e6,\n    sf: f.sf,\n    temperature_c: f.temperature_c,\n});\nmsg.payload = rows.slice(0, 50);\nflow.set('rows_cs', msg.payload);\nreturn msg;",
     "outputs": 1,
     "timeout": 0,
     "noerr": 0,
     "initialize": "",
     "finalize": "",
     "libs": [],
-    "x": 640,
-    "y": 240,
+    "x": 880,
+    "y": 340,
     "wires": [
       [
         "ui_table_cs"
@@ -510,8 +451,8 @@
     "mobileBreakpoint": "sm",
     "mobileBreakpointType": "defaults",
     "action": "replace",
-    "x": 860,
-    "y": 240,
+    "x": 1120,
+    "y": 340,
     "wires": []
   },
   {
@@ -570,8 +511,8 @@
     "width": 6,
     "height": 8,
     "interpolation": "linear",
-    "x": 860,
-    "y": 260,
+    "x": 1120,
+    "y": 240,
     "wires": []
   },
   {
@@ -630,18 +571,68 @@
     "width": 6,
     "height": 8,
     "interpolation": "linear",
-    "x": 860,
-    "y": 320,
+    "x": 1120,
+    "y": 280,
     "wires": []
   },
   {
-    "id": "c_down",
-    "type": "comment",
     "z": "tab",
-    "name": "Downlink do urządzenia (TTN)",
-    "info": "",
-    "x": 170,
-    "y": 420,
+    "className": "",
+    "id": "ui_temp",
+    "type": "ui-chart",
+    "group": "grp_charts",
+    "name": "Temperatura [°C]",
+    "label": "Temperatura [°C]",
+    "order": 4,
+    "chartType": "line",
+    "category": "[\"temperature_c\"]",
+    "categoryType": "json",
+    "xAxisLabel": "",
+    "xAxisProperty": "time",
+    "xAxisPropertyType": "property",
+    "xAxisType": "time",
+    "xAxisFormat": "",
+    "xAxisFormatType": "auto",
+    "xmin": "",
+    "xmax": "",
+    "yAxisLabel": "",
+    "yAxisProperty": "",
+    "yAxisPropertyType": "property",
+    "ymin": "",
+    "ymax": "",
+    "bins": 10,
+    "action": "append",
+    "stackSeries": false,
+    "pointShape": "circle",
+    "pointRadius": 4,
+    "showLegend": true,
+    "removeOlder": 6,
+    "removeOlderUnit": "3600",
+    "removeOlderPoints": "",
+    "colors": [
+      "#0095FF",
+      "#FF7F0E",
+      "#2CA02C",
+      "#A347E1",
+      "#D62728",
+      "#FF9896",
+      "#9467BD",
+      "#C5B0D5",
+      "#8C564B"
+    ],
+    "textColor": [
+      "#666666"
+    ],
+    "textColorDefault": true,
+    "gridColor": [
+      "#e5e5e5"
+    ],
+    "gridColorDefault": true,
+    "width": 6,
+    "height": 8,
+    "interpolation": "linear",
+    "x": 1120,
+    "y": 140,
     "wires": []
   },
   {
@@ -676,7 +667,7 @@
     "splitLayout": "",
     "passthru": false,
     "dropdownOptions": [],
-    "x": 150,
+    "x": 140,
     "y": 480,
     "wires": [
       [
@@ -689,14 +680,14 @@
     "type": "function",
     "z": "tab",
     "name": "Wiadomość down/push",
-    "func": "// Downlink: sprawdza interwał (liczba całkowita 10-255 s) i buduje wiadomość down/push dla TTN (FPort 2).\n// Firmware czyta jeden bajt z liczbą sekund.\nconst interval = Number(msg.payload.interval_s);\nif (!Number.isInteger(interval) || interval < 10 || interval > 255) {\n    node.warn('Niepoprawny interwał: ' + msg.payload.interval_s);\n    return null;\n}\nmsg.topic = `v3/${env.get('TTN_APP_ID')}@ttn/devices/${env.get('TTN_DEVICE_ID')}/down/push`;\n// TTN przyjmuje dane jako base64: jeden bajt, np. 60 -> 3C -> \"PA==\"\nmsg.payload = { downlinks: [{ f_port: 2, frm_payload: Buffer.from([interval]).toString('base64'), priority: 'NORMAL' }] };\nreturn msg;",
+    "func": "// Downlink: zamienia interwał z formularza (sekundy) na wiadomość down/push dla TTN: jeden bajt na FPort 2.\nconst interval = Number(msg.payload.interval_s);\nmsg.topic = `v3/${env.get('TTN_APP_ID')}@ttn/devices/${env.get('TTN_DEVICE_ID')}/down/push`;\nmsg.payload = { downlinks: [{ f_port: 2, frm_payload: Buffer.from([interval]).toString('base64'), priority: 'NORMAL' }] };\nreturn msg;",
     "outputs": 1,
     "timeout": 0,
     "noerr": 0,
     "initialize": "",
     "finalize": "",
     "libs": [],
-    "x": 380,
+    "x": 400,
     "y": 480,
     "wires": [
       [
@@ -718,8 +709,132 @@
     "correl": "",
     "expiry": "",
     "broker": "broker_ttn",
-    "x": 600,
+    "x": 640,
     "y": 480,
+    "wires": []
+  },
+  {
+    "id": "day_tick",
+    "type": "inject",
+    "z": "tab",
+    "name": "Start i co 5 min",
+    "props": [
+      {
+        "p": "payload"
+      }
+    ],
+    "repeat": "300",
+    "crontab": "",
+    "once": true,
+    "onceDelay": "5",
+    "topic": "",
+    "payload": "",
+    "payloadType": "date",
+    "x": 140,
+    "y": 560,
+    "wires": [
+      [
+        "day_query"
+      ]
+    ]
+  },
+  {
+    "id": "day_query",
+    "type": "influxdb in",
+    "z": "tab",
+    "influxdb": "influx",
+    "name": "Zapytanie: wiadomości na dzień",
+    "query": "import \"date\"\nimport \"timezone\"\noption location = timezone.location(name: \"Europe/Warsaw\")\n\nfrom(bucket: \"lora\")\n  |> range(start: date.sub(d: 13d, from: date.truncate(t: now(), unit: 1d)))\n  |> filter(fn: (r) => r._measurement == \"reception\" and (r._field == \"rssi_ttn\" or r._field == \"rssi_cs\"))\n  |> group(columns: [\"_field\"])\n  |> aggregateWindow(every: 1d, fn: count, createEmpty: true, timeSrc: \"_start\")",
+    "rawOutput": false,
+    "precision": "",
+    "retentionPolicy": "",
+    "org": "lora",
+    "x": 400,
+    "y": 560,
+    "wires": [
+      [
+        "day_points"
+      ]
+    ]
+  },
+  {
+    "id": "day_points",
+    "type": "function",
+    "z": "tab",
+    "name": "Punkty: wiadomości na dzień",
+    "func": "// Wiersze z zapytania Flux zamienia na punkty wykresu słupkowego: dzień, liczba wiadomości, seria.\nmsg.payload = msg.payload.map(r => ({\n    day: new Date(r._time).toLocaleDateString('pl-PL', { day: '2-digit', month: '2-digit' }),\n    count: r._value,\n    series: r._field === 'rssi_ttn' ? 'TTN' : 'ChirpStack',\n}));\nreturn msg;",
+    "outputs": 1,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "x": 640,
+    "y": 560,
+    "wires": [
+      [
+        "ui_daily"
+      ]
+    ]
+  },
+  {
+    "z": "tab",
+    "className": "",
+    "id": "ui_daily",
+    "type": "ui-chart",
+    "group": "grp_charts",
+    "name": "Wiadomości na dzień",
+    "label": "Wiadomości na dzień",
+    "order": 5,
+    "chartType": "bar",
+    "category": "series",
+    "categoryType": "property",
+    "xAxisLabel": "",
+    "xAxisProperty": "day",
+    "xAxisPropertyType": "property",
+    "xAxisType": "category",
+    "xAxisFormat": "",
+    "xAxisFormatType": "auto",
+    "xmin": "",
+    "xmax": "",
+    "yAxisLabel": "",
+    "yAxisProperty": "count",
+    "yAxisPropertyType": "property",
+    "ymin": "",
+    "ymax": "",
+    "bins": 10,
+    "action": "replace",
+    "stackSeries": false,
+    "pointShape": "circle",
+    "pointRadius": 4,
+    "showLegend": true,
+    "removeOlder": 6,
+    "removeOlderUnit": "3600",
+    "removeOlderPoints": "",
+    "colors": [
+      "#0095FF",
+      "#FF7F0E",
+      "#2CA02C",
+      "#A347E1",
+      "#D62728",
+      "#FF9896",
+      "#9467BD",
+      "#C5B0D5",
+      "#8C564B"
+    ],
+    "textColor": [
+      "#666666"
+    ],
+    "textColorDefault": true,
+    "gridColor": [
+      "#e5e5e5"
+    ],
+    "gridColorDefault": true,
+    "width": 6,
+    "height": 8,
+    "interpolation": "linear",
+    "x": 880,
+    "y": 560,
     "wires": []
   },
   {
