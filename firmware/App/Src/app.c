@@ -1,8 +1,11 @@
 // Program docelowy: konfiguracja modemu, dołączenie do sieci (join),
 // potem co interwał pomiar temperatury i wysłanie ramki. Downlink może zmienić interwał.
-// Używa lm35, convert, rak811, uart_line i log. Wywołuje go main.c.
+// Przycisk S1 wysyła ramkę od razu, S2 każe ponownie dołączyć do sieci. Diody pokazują stan.
+// Używa lm35, convert, rak811, uart_line, buttons, leds i log. Wywołuje go main.c.
 #include "app.h"
+#include "buttons.h"
 #include "convert.h"
+#include "leds.h"
 #include "lm35.h"
 #include "log.h"
 #include "main.h"
@@ -16,10 +19,13 @@
 #define JOIN_WAIT_MIN_S 10
 #define JOIN_WAIT_MAX_S 600
 #define START_INTERVAL_S 60
+// Najkrótsza przerwa między wysłaniami po wciśnięciu S1. Ramka na SF9 trwa w eterze ok. 165 ms,
+// a w paśmie EU868 wolno nadawać przez 1 % czasu, więc po ramce trzeba odczekać ok. 16 s.
+#define MIN_SEND_GAP_S 20
 
-// TYMCZASOWO: nakładka AVT-1615 z LM35 nie jest używana, więc zamiast pomiaru wysyłamy
-// stałą temperaturę testową 23,48 °C. Po podłączeniu AVT ustawić 0.
-#define TEST_MODE 1
+// Tryb testowy: 1 = zamiast pomiaru LM35 wysyłamy stałą temperaturę 23,48 °C,
+// gdy nakładka AVT-1615 nie jest podłączona. 0 = prawdziwy pomiar z LM35.
+#define TEST_MODE 0
 #define TEST_CENTI 2348
 
 // Konfiguracja modemu.
@@ -52,20 +58,41 @@ static int configure_modem(void)
     return 0;
 }
 
+// Czeka wait_s sekund przed kolejną próbą join i w tym czasie sprawdza przyciski.
+// S2 kończy czekanie od razu. S1 nic nie wysyła, bo bez sieci nie ma dokąd.
+static void wait_before_join(uint32_t wait_s)
+{
+    uint32_t start = HAL_GetTick();
+
+    while (HAL_GetTick() - start < wait_s * 1000) {
+        int button = buttons_read();
+
+        if (button == BUTTON_JOIN) {
+            log_printf("S2: join teraz\r\n");
+            return;
+        }
+        if (button == BUTTON_SEND) {
+            log_printf("S1: brak sieci, najpierw join\r\n");
+        }
+    }
+}
+
 // Próbuje dołączyć do sieci, aż się uda. Przerwa między próbami rośnie: 10, 20, 40... s, najwyżej 600 s.
 static void join_network(void)
 {
     uint32_t wait_s = JOIN_WAIT_MIN_S;
 
+    leds_set_network(0);
     while (rak811_join(JOIN_TIMEOUT_MS) != 0) {
         log_printf("join nieudany, ponowienie za %lu s\r\n", (unsigned long)wait_s);
-        HAL_Delay(wait_s * 1000);
+        wait_before_join(wait_s);
         wait_s = wait_s * 2;
         if (wait_s > JOIN_WAIT_MAX_S) {
             wait_s = JOIN_WAIT_MAX_S;
         }
     }
     log_printf("join ok\r\n");
+    leds_set_network(1);
 }
 
 // Temperatura w setnych °C. Zwraca 0 albo -1, gdy pomiar jest niepoprawny.
@@ -98,6 +125,7 @@ static int measure_and_send(void)
     char hex[5];
     char downlink[64];
     uint16_t seconds;
+    int result;
 
     if (read_temperature(&centi) != 0) {
         return 0;
@@ -105,8 +133,13 @@ static int measure_and_send(void)
     convert_encode_hex(centi, hex);
     log_printf("temperatura %d setnych C -> ramka %s\r\n", centi, hex);
 
+    // LED1 świeci, dopóki modem nie odpowie (do 10 s); w tym czasie przyciski nie działają
+    leds_set_sending(1);
+    result = rak811_send(hex, downlink, sizeof downlink);
+    leds_set_sending(0);
+
     // Każdy błąd wysłania traktujemy jak utratę połączenia z siecią
-    if (rak811_send(hex, downlink, sizeof downlink) != 0) {
+    if (result != 0) {
         log_printf("wysylanie nieudane, ponowny join\r\n");
         return -1;
     }
@@ -115,6 +148,30 @@ static int measure_and_send(void)
         log_printf("nowy interwal %lu s\r\n", (unsigned long)interval_s);
     }
     return 0;
+}
+
+// Czeka, aż minie interwał liczony od start (początku pomiaru), i w tym czasie sprawdza przyciski.
+// Zwraca BUTTON_SEND po wciśnięciu S1, BUTTON_JOIN po wciśnięciu S2, BUTTON_NONE po upływie interwału.
+static int wait_for_next_send(uint32_t start)
+{
+    while (HAL_GetTick() - start < interval_s * 1000) {
+        int button = buttons_read();
+
+        if (button == BUTTON_JOIN) {
+            log_printf("S2: ponowny join\r\n");
+            return BUTTON_JOIN;
+        }
+        if (button == BUTTON_SEND) {
+            // Za wcześnie wysłana ramka przekroczyłaby limit czasu nadawania
+            if (HAL_GetTick() - start < MIN_SEND_GAP_S * 1000) {
+                log_printf("S1: za wczesnie, od wyslania musi minac %d s\r\n", MIN_SEND_GAP_S);
+            } else {
+                log_printf("S1: wysylanie teraz\r\n");
+                return BUTTON_SEND;
+            }
+        }
+    }
+    return BUTTON_NONE;
 }
 
 void app_run(void)
@@ -131,14 +188,15 @@ void app_run(void)
     while (1) {
         join_network();
 
-        // Pomiar co interwał, dopóki wysyłanie działa; po błędzie wracamy do join
+        // Pomiar co interwał, dopóki wysyłanie działa; po błędzie albo po S2 wracamy do join
         while (1) {
             uint32_t start = HAL_GetTick();
             if (measure_and_send() != 0) {
                 break;
             }
             // Interwał liczymy od początku pomiaru, więc czekamy tylko na resztę czasu
-            while (HAL_GetTick() - start < interval_s * 1000) {
+            if (wait_for_next_send(start) == BUTTON_JOIN) {
+                break;
             }
         }
     }

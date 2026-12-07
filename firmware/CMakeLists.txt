@@ -51,6 +51,8 @@ target_sources(${CMAKE_PROJECT_NAME} PRIVATE
     App/Src/rak811.c
     App/Src/convert.c
     App/Src/lm35.c
+    App/Src/buttons.c
+    App/Src/leds.c
     App/Src/app.c
 )
 
