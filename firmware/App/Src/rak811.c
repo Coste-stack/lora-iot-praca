@@ -1,5 +1,5 @@
 // Komendy AT modemu RAK811: wysłanie komendy i czekanie na odpowiedź z limitem czasu.
-// Każdą komendę i każdą odebraną linię zapisuje w logu (">> " wysłane, "<< " odebrane).
+// Każdą komendę i każdą odebraną linię zapisuje w logu (">> " wysłane, "<< " odebrane), poza downlinkiem po at+send.
 // Używa soft_tx, uart_line i log. Wywołuje go app.c.
 #include "rak811.h"
 #include "log.h"
@@ -16,11 +16,15 @@
 // Linia at+recv z downlinkiem przychodzi zaraz po OK
 #define DOWNLINK_WAIT_MS 1000
 
-// Wysyła komendę zakończoną \r\n i zapisuje ją w logu. Klucza aplikacji nie wypisujemy.
+// Wysyła komendę zakończoną \r\n i zapisuje ją w logu. Kluczy (app_key, nwks_key, apps_key) nie wypisujemy.
 static void transmit(const char *command)
 {
-    if (strstr(command, "app_key:") != NULL) {
-        log_printf(">> at+set_config=lora:app_key:****\r\n");
+    const char *key = strstr(command, "_key:");
+
+    if (key != NULL) {
+        // Wypisujemy komendę do dwukropka włącznie, a zamiast klucza gwiazdki
+        int visible = (int)(key - command) + 5;
+        log_printf(">> %.*s****\r\n", visible, command);
     } else {
         log_printf(">> %s\r\n", command);
     }
@@ -73,8 +77,9 @@ int rak811_send(const char *hex, char *downlink, size_t size)
     if (rak811_command(command, SEND_TIMEOUT_MS) != 0) {
         return -1;
     }
-    if (uart_line_read(downlink, size, DOWNLINK_WAIT_MS)) {
-        log_printf("<< %s\r\n", downlink);
+    // Linię z downlinkiem zapisuje w logu app.c, już odczytaną. Bez całej linii zostaje pusty napis.
+    if (!uart_line_read(downlink, size, DOWNLINK_WAIT_MS)) {
+        downlink[0] = '\0';
     }
     return 0;
 }

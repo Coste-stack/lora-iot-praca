@@ -28,16 +28,28 @@
 #define TEST_MODE 0
 #define TEST_CENTI 2348
 
+// Sposób dołączenia do sieci: 0 = OTAA (klucz sesji powstaje przy join, zna go tylko TTN),
+// 1 = ABP (klucze sesji wpisane na stałe w modem, TTN i ChirpStack, więc obie sieci odczytają ramkę).
+#define LORA_ABP 1
+
 // Konfiguracja modemu.
 // Region jest pierwszy, bo jego zmiana przywraca ustawienia domyślne.
-// Nie używamy at+get_config, bo wypisuje klucz aplikacji jawnym tekstem.
+// Nie używamy at+get_config, bo wypisuje klucze jawnym tekstem.
 static const char *const config_commands[] = {
     "at+set_config=lora:region:EU868",
+#if LORA_ABP
+    "at+set_config=lora:join_mode:1",
+    "at+set_config=lora:class:0",
+    "at+set_config=lora:dev_addr:" LORA_DEV_ADDR,
+    "at+set_config=lora:nwks_key:" LORA_NWKS_KEY,
+    "at+set_config=lora:apps_key:" LORA_APPS_KEY,
+#else
     "at+set_config=lora:join_mode:0",
     "at+set_config=lora:class:0",
     "at+set_config=lora:dev_eui:" LORA_DEV_EUI,
     "at+set_config=lora:app_eui:" LORA_APP_EUI,
     "at+set_config=lora:app_key:" LORA_APP_KEY,
+#endif
     "at+set_config=lora:confirm:0",
     "at+set_config=lora:adr:0",
     "at+set_config=lora:dr:3",
@@ -102,7 +114,7 @@ static int read_temperature(int16_t *centi)
 
     if (TEST_MODE) {
         *centi = TEST_CENTI;
-        log_printf("TEST: stala temperatura zamiast pomiaru\r\n");
+        log_printf("pomiar: TEST, stala temperatura %d.%02d C\r\n", *centi / 100, *centi % 100);
         return 0;
     }
     if (lm35_read_uv(&microvolts) != 0) {
@@ -113,8 +125,33 @@ static int read_temperature(int16_t *centi)
         log_printf("pomiar odrzucony: %ld uV poza zakresem 2-150 C\r\n", (long)microvolts);
         return -1;
     }
-    log_printf("pomiar %ld uV\r\n", (long)microvolts);
+    // Napięcie w mV i temperatura w °C z miejscami po przecinku, bez liczb zmiennoprzecinkowych
+    log_printf("pomiar: %ld.%03ld mV = %d.%02d C\r\n", (long)(microvolts / 1000), (long)(microvolts % 1000),
+               *centi / 100, *centi % 100);
     return 0;
+}
+
+// Zapisuje downlink w logu i, gdy to poprawny interwał (FPort 2, jeden bajt 20–255 s), ustawia go.
+static void handle_downlink(const char *line)
+{
+    struct downlink down;
+
+    if (convert_read_downlink(line, &down) != 0) {
+        log_printf("<< %s\r\n", line);
+        return;
+    }
+    log_printf("downlink: RSSI %d dBm, SNR %d dB, ", down.rssi, down.snr);
+    if (down.length == 0) {
+        // Sieć wysłała tylko swoje komendy (MAC), bez danych aplikacji
+        log_printf("brak danych\r\n");
+    } else if (down.port != DOWNLINK_PORT || down.length != 1) {
+        log_printf("nieznane dane (FPort %d, %d B)\r\n", down.port, down.length);
+    } else if (down.value < INTERVAL_MIN_S || down.value > INTERVAL_MAX_S) {
+        log_printf("interwal %u s (odrzucony, dozwolone %d-%d s)\r\n", down.value, INTERVAL_MIN_S, INTERVAL_MAX_S);
+    } else {
+        interval_s = down.value;
+        log_printf("interwal %u s (przyjety)\r\n", down.value);
+    }
 }
 
 // Jeden pomiar i wysłanie ramki. Zwraca -1, gdy wysłanie się nie udało i trzeba ponownie dołączyć do sieci.
@@ -124,14 +161,12 @@ static int measure_and_send(void)
     int16_t centi;
     char hex[5];
     char downlink[64];
-    uint16_t seconds;
     int result;
 
     if (read_temperature(&centi) != 0) {
         return 0;
     }
     convert_encode_hex(centi, hex);
-    log_printf("temperatura %d setnych C -> ramka %s\r\n", centi, hex);
 
     // LED1 świeci, dopóki modem nie odpowie (do 10 s); w tym czasie przyciski nie działają
     leds_set_sending(1);
@@ -143,9 +178,8 @@ static int measure_and_send(void)
         log_printf("wysylanie nieudane, ponowny join\r\n");
         return -1;
     }
-    if (convert_read_interval(downlink, &seconds) == 0) {
-        interval_s = seconds;
-        log_printf("nowy interwal %lu s\r\n", (unsigned long)interval_s);
+    if (downlink[0] != '\0') {
+        handle_downlink(downlink);
     }
     return 0;
 }
@@ -176,7 +210,7 @@ static int wait_for_next_send(uint32_t start)
 
 void app_run(void)
 {
-    log_printf("app start\r\n");
+    log_printf("app start, tryb %s\r\n", LORA_ABP ? "ABP" : "OTAA");
     lm35_init();
     uart_line_start();
 

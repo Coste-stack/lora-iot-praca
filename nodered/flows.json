@@ -136,8 +136,8 @@
     "id": "cs_in",
     "type": "mqtt in",
     "z": "tab",
-    "name": "ChirpStack: uplink bramki",
-    "topic": "eu868/gateway/+/event/up",
+    "name": "ChirpStack: uplink",
+    "topic": "application/+/device/+/event/up",
     "qos": "0",
     "datatype": "json",
     "broker": "broker_cs",
@@ -160,7 +160,7 @@
     "type": "function",
     "z": "tab",
     "name": "ChirpStack: odbiór",
-    "func": "// ChirpStack: z wiadomości Gateway Bridge bierze RSSI, SNR, SF i częstotliwość.\nconst up = msg.payload;\nmsg.payload = {\n    time: Date.now(),\n    rssi_cs: up.rxInfo.rssi,\n    snr_cs: up.rxInfo.snr,\n    sf: up.txInfo.modulation.lora.spreadingFactor,\n    frequency_hz: up.txInfo.frequency,\n};\nreturn msg;",
+    "func": "// ChirpStack: z wiadomości aplikacyjnej (urządzenie ABP, ChirpStack sam odszyfrował ramkę) bierze RSSI i SNR\n// bramki GW-B (jedynej bramki ChirpStack w zasięgu, więc pierwszy wpis rxInfo), SF, częstotliwość i temperaturę.\nconst up = msg.payload;\nconst gw = up.rxInfo[0];\n// temperatura (FPort 2): dwa bajty ze znakiem, setne części °C, tak samo jak w TTN\nconst temperature = up.fPort === 2 ? Buffer.from(up.data, 'base64').readInt16BE(0) / 100 : undefined;\nmsg.payload = {\n    time: Date.now(),\n    rssi_cs: gw.rssi,\n    snr_cs: gw.snr,\n    sf: up.txInfo.modulation.lora.spreadingFactor,\n    frequency_hz: up.txInfo.frequency,\n    temperature_cs: temperature,\n};\nreturn msg;",
     "outputs": 1,
     "timeout": 0,
     "noerr": 0,
@@ -174,7 +174,8 @@
         "influx_out",
         "to_table_cs",
         "ui_rssi",
-        "ui_snr"
+        "ui_snr",
+        "ui_temp"
       ]
     ]
   },
@@ -366,7 +367,7 @@
     "type": "function",
     "z": "tab",
     "name": "Tabela ChirpStack: ostatnie 50",
-    "func": "// Tabela ChirpStack: trzyma 50 ostatnich odbiorów (najnowszy pierwszy) i wysyła je jako wiersze.\nconst f = msg.payload;\nconst rows = flow.get('rows_cs') || [];\nrows.unshift({\n    time: new Date(f.time).toLocaleString('pl-PL'),\n    rssi: f.rssi_cs,\n    snr: f.snr_cs,\n    frequency_mhz: f.frequency_hz / 1e6,\n    sf: f.sf,\n    temperature_c: f.temperature_c,\n});\nmsg.payload = rows.slice(0, 50);\nflow.set('rows_cs', msg.payload);\nreturn msg;",
+    "func": "// Tabela ChirpStack: trzyma 50 ostatnich odbiorów (najnowszy pierwszy) i wysyła je jako wiersze.\nconst f = msg.payload;\nconst rows = flow.get('rows_cs') || [];\nrows.unshift({\n    time: new Date(f.time).toLocaleString('pl-PL'),\n    rssi: f.rssi_cs,\n    snr: f.snr_cs,\n    frequency_mhz: f.frequency_hz / 1e6,\n    sf: f.sf,\n    temperature_c: f.temperature_cs,\n});\nmsg.payload = rows.slice(0, 50);\nflow.set('rows_cs', msg.payload);\nreturn msg;",
     "outputs": 1,
     "timeout": 0,
     "noerr": 0,
@@ -585,7 +586,7 @@
     "label": "Temperatura [°C]",
     "order": 4,
     "chartType": "line",
-    "category": "[\"temperature_c\"]",
+    "category": "[\"temperature_c\",\"temperature_cs\"]",
     "categoryType": "json",
     "xAxisLabel": "",
     "xAxisProperty": "time",
@@ -915,7 +916,7 @@
   {
     "id": "grp_frames",
     "type": "ui-group",
-    "name": "Ramki TTN (bramka GW-A)",
+    "name": "Ramki TTN",
     "page": "ui_page",
     "width": 12,
     "height": 1,
@@ -929,7 +930,7 @@
   {
     "id": "grp_cs",
     "type": "ui-group",
-    "name": "Ramki ChirpStack (bramka GW-B)",
+    "name": "Ramki ChirpStack",
     "page": "ui_page",
     "width": 12,
     "height": 1,

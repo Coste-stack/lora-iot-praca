@@ -22,21 +22,21 @@ void convert_encode_hex(int16_t centi, char out[5])
     snprintf(out, 5, "%04X", (uint16_t)centi);
 }
 
-int convert_read_interval(const char *line, uint16_t *seconds)
+int convert_read_downlink(const char *line, struct downlink *down)
 {
-    int port, rssi, snr, length;
-    unsigned int value;
+    struct downlink result = {0};
 
     // sscanf zwraca liczbę odczytanych pól. Downlink bez danych, np. "at+recv=0,-48,9,0", ma ich tylko 4.
-    if (sscanf(line, "at+recv=%d,%d,%d,%d:%x", &port, &rssi, &snr, &length, &value) != 5) {
+    // %2x czyta tylko pierwszy bajt danych (dwa znaki hex).
+    int fields = sscanf(line, "at+recv=%d,%d,%d,%d:%2x",
+                        &result.port, &result.rssi, &result.snr, &result.length, &result.value);
+    if (fields < 4) {
         return -1;
     }
-    if (port != DOWNLINK_PORT || length != 1) {
+    // Długość większa od zera, a danych w linii brak: linia jest ucięta
+    if (result.length > 0 && fields != 5) {
         return -1;
     }
-    if (value < INTERVAL_MIN_S || value > INTERVAL_MAX_S) {
-        return -1;
-    }
-    *seconds = value;
+    *down = result;
     return 0;
 }

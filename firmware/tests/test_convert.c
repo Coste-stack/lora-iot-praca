@@ -46,29 +46,29 @@ static void test_encode_hex(void)
     assert(strcmp(out, "0000") == 0);
 }
 
-static void test_read_interval(void)
+static void test_read_downlink(void)
 {
-    uint16_t seconds = 0;
+    struct downlink down;
 
-    assert(convert_read_interval("at+recv=2,-54,7,1:3c", &seconds) == 0 && seconds == 60);
-    assert(convert_read_interval("at+recv=2,-50,6,1:FF", &seconds) == 0 && seconds == 255);
-    assert(convert_read_interval("at+recv=2,-50,6,1:0a", &seconds) == 0 && seconds == 10);
+    // interwał 60 s na FPort 2
+    assert(convert_read_downlink("at+recv=2,-54,7,1:3c", &down) == 0);
+    assert(down.port == 2 && down.rssi == -54 && down.snr == 7 && down.length == 1 && down.value == 60);
+    assert(convert_read_downlink("at+recv=2,-50,6,1:FF", &down) == 0 && down.value == 255);
+    // downlink bez danych (tylko komendy sieci)
+    assert(convert_read_downlink("at+recv=0,-48,9,0", &down) == 0);
+    assert(down.port == 0 && down.rssi == -48 && down.snr == 9 && down.length == 0 && down.value == 0);
+    // dwa bajty: odczytany tylko pierwszy
+    assert(convert_read_downlink("at+recv=2,-54,7,2:3c00", &down) == 0 && down.length == 2 && down.value == 0x3c);
 
-    seconds = 99;
-    // zły port
-    assert(convert_read_interval("at+recv=1,-30,8,1:3c", &seconds) == -1);
-    // downlink bez danych
-    assert(convert_read_interval("at+recv=0,-48,9,0", &seconds) == -1);
-    // poniżej 10 s
-    assert(convert_read_interval("at+recv=2,-54,7,1:05", &seconds) == -1);
-    // dwa bajty zamiast jednego
-    assert(convert_read_interval("at+recv=2,-54,7,2:3c00", &seconds) == -1);
+    down.rssi = 99;
+    // długość 1, ale danych brak
+    assert(convert_read_downlink("at+recv=2,-54,7,1", &down) == -1);
     // ucięta linia, inna linia, pusta linia
-    assert(convert_read_interval("at+recv=2,-54", &seconds) == -1);
-    assert(convert_read_interval("OK", &seconds) == -1);
-    assert(convert_read_interval("", &seconds) == -1);
+    assert(convert_read_downlink("at+recv=2,-54", &down) == -1);
+    assert(convert_read_downlink("OK", &down) == -1);
+    assert(convert_read_downlink("", &down) == -1);
     // nieudany odczyt nie zmienia wyniku
-    assert(seconds == 99);
+    assert(down.rssi == 99);
 }
 
 int main(void)
@@ -76,7 +76,7 @@ int main(void)
     test_uv_to_centi();
     test_range_rejected();
     test_encode_hex();
-    test_read_interval();
+    test_read_downlink();
     puts("convert: ok");
     return 0;
 }
