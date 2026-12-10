@@ -45,9 +45,9 @@ target_link_directories(${CMAKE_PROJECT_NAME} PRIVATE
 # Add sources to executable
 target_sources(${CMAKE_PROJECT_NAME} PRIVATE
     # Add user sources here
-    App/Src/soft_tx.c
+    App/Src/modem_tx.c
     App/Src/log.c
-    App/Src/uart_line.c
+    App/Src/modem_rx.c
     App/Src/rak811.c
     App/Src/convert.c
     App/Src/lm35.c

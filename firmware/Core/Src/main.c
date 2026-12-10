@@ -98,7 +98,7 @@ int main(void)
   MX_USART1_UART_Init();
   MX_USART2_UART_Init();
   /* USER CODE BEGIN 2 */
-  app_run();  /* program docelowy, nie wraca */
+  app_run();  /* główny program, nie wraca */
 
   /* USER CODE END 2 */
 

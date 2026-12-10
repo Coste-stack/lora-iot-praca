@@ -1,33 +1,35 @@
-// Odbiór znaków od modemu (USART1) w przerwaniu do bufora kołowego i składanie z nich linii.
-// Dzięki przerwaniu znaki nie giną, nawet gdy program w tym czasie pisze do logu.
-// Używa go rak811.c, a uart_line_isr() woła USART1_IRQHandler w stm32f0xx_it.c.
-#include "uart_line.h"
+/*
+Kod wzorowany na przykładzie z strony:
+https://controllerstech.com/ring-buffer-using-head-and-tail-in-stm32/
+Czyli konkretniej:
+https://github.com/controllerstech/stm32-uart-ring-buffer/blob/master/Src/UartRingbuffer.c
+*/
+
+#include "modem_rx.h"
 #include "main.h"
 
 #define BUFFER_SIZE 512
 
 extern UART_HandleTypeDef huart1;
 
-// Bufor kołowy: przerwanie wpisuje znak pod indeks head, program czyta spod indeksu tail.
-// Gdy head == tail, bufor jest pusty.
+// Bufor kołowy, przerwanie zapisuje na head, program czyta od tail
 static volatile char buffer[BUFFER_SIZE];
 static volatile uint16_t head;
 static volatile uint16_t tail;
 
-void uart_line_start(void)
+void modem_rx_start(void)
 {
-    // Włącza przerwanie "odebrano znak" (RXNE) w USART1
+    // Przerwanie po odebraniu znaku
     __HAL_UART_ENABLE_IT(&huart1, UART_IT_RXNE);
 }
 
-void uart_line_isr(void)
+void modem_rx_isr(void)
 {
-    // Przepełnienie (nowy znak przyszedł przed odczytem poprzedniego) w STM32F0 blokuje odbiór, więc je kasujemy
+    // Przepełnienie blokuje odbiór i jest kasowane
     if (__HAL_UART_GET_FLAG(&huart1, UART_FLAG_ORE)) {
         __HAL_UART_CLEAR_OREFLAG(&huart1);
     }
     if (__HAL_UART_GET_FLAG(&huart1, UART_FLAG_RXNE)) {
-        // Odczyt rejestru RDR kasuje flagę RXNE
         char c = huart1.Instance->RDR;
         uint16_t next = (head + 1) % BUFFER_SIZE;
 
@@ -39,13 +41,12 @@ void uart_line_isr(void)
     }
 }
 
-void uart_line_flush(void)
+void modem_rx_flush(void)
 {
-    // Zmieniamy tylko tail, więc nie przeszkadzamy przerwaniu, które zmienia head
     tail = head;
 }
 
-// Pobiera jeden znak z bufora. Zwraca 1, gdy był, 0 gdy bufor jest pusty.
+// Pobiera znak z bufora, zwraca 0 gdy bufor jest pusty
 static int take(char *c)
 {
     if (tail == head) {
@@ -56,7 +57,7 @@ static int take(char *c)
     return 1;
 }
 
-int uart_line_read(char *out, size_t size, uint32_t timeout_ms)
+int modem_rx_read(char *out, size_t size, uint32_t timeout_ms)
 {
     size_t length = 0;
     uint32_t start = HAL_GetTick();
@@ -67,13 +68,13 @@ int uart_line_read(char *out, size_t size, uint32_t timeout_ms)
             continue;
         }
         if (c == '\n') {
-            // Koniec linii; pustych linii nie zwracamy
+            // Koniec linii
             if (length > 0) {
                 out[length] = '\0';
                 return 1;
             }
         } else if (c != '\r' && length + 1 < size) {
-            // Znaki ponad rozmiar out są odrzucane
+            // Pominięcie \r
             out[length] = c;
             length++;
         }

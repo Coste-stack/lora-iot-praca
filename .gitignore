@@ -1,0 +1,8 @@
+.env
+
+# firmware
+firmware/App/Inc/secrets.h
+firmware/build/
+firmware/Debug/
+firmware/Release/
+firmware/tests/*.exe
